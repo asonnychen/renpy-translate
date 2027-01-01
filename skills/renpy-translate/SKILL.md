@@ -69,3 +69,9 @@ description: 用 renpy-translate MCP 服务器把 Ren'Py 游戏翻译成目标�
 - 需要排查时用 `read_logs`（按 `trace_id` 过滤）与 `job_status`。
 
 常见错误码见 `references/troubleshooting.md`，五种翻译方式见 `references/translation-modes.md`。
+
+## 反馈与 issue
+
+仓库地址：<https://github.com/asonnychen/renpy-translate>
+
+遇到工具 bug、行为与文档不符或缺少功能时，先用 question 工具问用户**是否要报告 issue**，并把拟提交的标题与要点列给用户看。用户明确同意后才用 `gh issue create` 提交；用户没同意或没回答就不要创建 issue，也不要替用户决定。

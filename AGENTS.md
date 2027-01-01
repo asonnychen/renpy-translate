@@ -51,6 +51,8 @@ docs/           开发文档与 ADR
    - 启动清理一次，之后每 6 小时一次，结果写 `system_logs`
 4. **测试**：新功能必须同时有测试与日志；没有测试或日志的功能不得合并。
 5. **不提交密钥**：`opencode.json`、`.env`、日志与缓存目录都在 `.gitignore` 内。
+6. **issue 由用户决定**：仓库 <https://github.com/asonnychen/renpy-translate>；agent 不得自行创建 issue，
+   必须先问用户是否要报告并得到明确同意（技能里同样写明）。
 
 ## 4 开发命令
 
