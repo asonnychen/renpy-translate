@@ -445,6 +445,7 @@ def run_pipeline(game_dir, lang="schinese", *, stages=None, mode="auto", stop_af
 | --- | --- | --- |
 | `server_info` | 读 | 服务器信息与配置摘要 |
 | `project_bind` | 写 | 绑定项目并建库；`lang` 默认 `schinese` |
+| `project_close` | 写 | 关闭项目数据库连接，释放文件句柄 |
 | `project_info` | 读 | 项目信息与条目统计 |
 | `inspect_project` | 读 | 检测 rpa / rpyc / rpy / tl / SDK 现状 |
 | `recommend_translation_mode` | 读 | AI 推荐翻译方式与理由 |

@@ -18,6 +18,7 @@ EXPECTED_TOOLS = {
     "record_llm_call",
     # 项目与检测
     "project_bind",
+    "project_close",
     "project_info",
     "inspect_project",
     "recommend_translation_mode",

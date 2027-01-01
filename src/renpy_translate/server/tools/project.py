@@ -35,6 +35,18 @@ def register(mcp: MCPServer) -> None:
 
         return bind_project(game_dir, lang, src_lang=src_lang, mode=mode)
 
+    @tool(mcp, title="关闭项目连接")
+    def project_close(game_dir: str) -> dict[str, Any]:
+        """关闭该项目的数据库连接，释放文件句柄。
+
+        项目数据保留在磁盘上，下次调用任何工具会重新打开。长时间不用某个游戏目录时调用，
+        避免服务器长期持有 SQLite 文件（Windows 下会导致目录无法删除）。
+        """
+        from ...store.project import close_db
+
+        close_db(game_dir)
+        return {"game_dir": game_dir, "closed": True}
+
     @tool(mcp, title="项目信息", read_only=True)
     def project_info(game_dir: str) -> dict[str, Any]:
         """返回项目绑定信息与条目统计。
