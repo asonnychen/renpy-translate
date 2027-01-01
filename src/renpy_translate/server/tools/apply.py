@@ -31,12 +31,13 @@ def register(mcp: MCPServer) -> None:
         - ``source_kinds``：只回填指定来源（``TL`` / ``SOURCE`` / ``DIRECT_RPY``），默认全部
         - ``snapshot``：写前是否快照 ``tl_dir``（默认 true）
         - ``rebuild_hook``：回填后是否重建运行时替换补丁
-        - ``write_names``：是否写角色显示名条目（``zz_renpy_translate_names.rpy``）
+        - ``write_names``：是否写角色显示名条目（``zz_renpy_translate_names.rpy``）；
+          TL 中已存在的 ``old`` 会跳过，以已有 TL 为准
         - ``background``：为 true 时后台执行并返回 ``job_id``
 
         只改字符串字面量；写前校验、写后校验，失败自动回滚到快照。
         返回：``{snapshot, written_files, written_lines, skipped_items, direct_rpy,
-        names_written, hook, restored, duration_ms}``。
+        names_written, names_skipped, hook, restored, duration_ms}``。
         """
         from ...pipeline.apply import apply_translations as _apply
 

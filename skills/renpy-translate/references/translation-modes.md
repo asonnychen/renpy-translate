@@ -33,3 +33,5 @@
 - `ENGINE` 依赖本机 Ren'Py SDK；找不到 SDK 且 `fallback_skeleton=false` 会返回 `RENPY_SDK_NOT_FOUND`。
 - `HOOK` 补丁会包裹 `config.replace_text`；重复生成会先备份旧补丁。
 - 字体注入会写 `game/fonts.rpy` 与 `game/tl/<lang>/base_box/`，冲突时拒绝并零写入。
+  已有 TL（`tl/<lang>` 下 base_box 之外）定义过的 `old` 会跳过并记入 `skipped_tl_keys`，
+  角色译名文件 `zz_renpy_translate_names.rpy` 同理跳过 TL 已有的 `old`（记入 `names_skipped`）。

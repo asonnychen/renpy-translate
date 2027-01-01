@@ -301,6 +301,19 @@ def build_replace_plan(game_dir, lang, tl_dir: Path | None = None) -> dict
 # {"output_path","pairs":[[old,new]],"old_new_count","supplement_count","conflict_count","total_count"}
 def write_replace_script(output_path, pairs, *, lang="schinese", tl_dir=None, backup=True) -> Path
 
+# renpy/tl_scan.py —— TL 里 translate 块的解析与扫描（字体包注入与角色译名写入共用）
+@dataclass class TlEntry: path, language, kind, identity, value, line_no, end_line
+def parse_entries(path: Path, text: str) -> list[TlEntry]
+def read_text(path: Path) -> str
+def scan_entries(root, *, exclude_dir_names=..., exclude_files=...) -> list[TlEntry]
+def string_identities(entries, *, language: str | None = None) -> set[str]
+# 同一语言下 old 与翻译 label 只能定义一次，重复会让 Ren'Py 启动抛 already exists
+
+# renpy/font_pack.py
+def inject_font_pack(game_dir, language="chinese", *, gui_hook=False, custom_font=None) -> dict
+# base_box 合并：已有 TL（tl/<lang> 下 base_box 之外）与 game 侧只读源已定义的 key 一律跳过，
+#   跳过项在返回的 skipped_tl_keys 里；base_box 受管条目与其它来源重复定义 → 冲突拒绝（零修改）
+
 # renpy/fonts.py
 def scan_fonts(game_dir) -> dict                  # {"script_refs":[...],"font_files":[...],"compiled_only":n}
 def inject_font(game_dir, lang, *, font_path=None, pack: str = "builtin", gui_hook: bool = False) -> dict

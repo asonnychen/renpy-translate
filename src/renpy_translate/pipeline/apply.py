@@ -45,9 +45,17 @@ def _collect_items(db: Any, source_kinds: list[str] | None) -> list[dict[str, An
     return rows
 
 
-def _write_names_file(root: Path, tl_dir: Path, lang: str, db: Any) -> int:
-    """把角色译名写成 ``translate <lang> strings:`` 的 old/new 条目。"""
+def _write_names_file(root: Path, tl_dir: Path, lang: str, db: Any) -> dict[str, Any]:
+    """把角色译名写成 ``translate <lang> strings:`` 的 old/new 条目。
+
+    Ren'Py 不允许同一个 ``old`` 在同一语言下被定义两次，因此先扫描 ``tl/<lang>``
+    下已有的 strings 条目（含 ``extract_engine`` 抽取出的 TL），已存在的 old 一律跳过，
+    以已有 TL 为准，避免写出让游戏启动抛 ``already exists`` 的文件。
+
+    返回 ``{written, skipped, skipped_names, path}``；没有可写条目时不落盘。
+    """
     from ..renpy.escapes import encode_escapes
+    from ..renpy.tl_scan import scan_entries, string_identities
 
     pairs: dict[str, str] = {}
     for character in characters_store.list_characters(db):
@@ -65,23 +73,67 @@ def _write_names_file(root: Path, tl_dir: Path, lang: str, db: Any) -> int:
             pairs.setdefault(src_name, dst_name)
 
     if not pairs:
-        return 0
+        return {"written": 0, "skipped": 0, "skipped_names": [], "path": None}
+
+    existing = string_identities(
+        scan_entries(tl_dir, exclude_files=frozenset({NAME_FILE_NAME})), language=lang
+    )
+    skipped_names = sorted(name for name in pairs if name in existing)
+    writable = {name: pairs[name] for name in pairs if name not in existing}
+    if not writable:
+        logger.info(
+            "角色译名全部已存在于 TL，跳过写入 lang=%s skipped=%d",
+            lang,
+            len(skipped_names),
+            extra={
+                "event": "pipeline.apply.names_skipped",
+                "detail": {"lang": lang, "skipped": len(skipped_names), "names": skipped_names},
+            },
+        )
+        return {
+            "written": 0,
+            "skipped": len(skipped_names),
+            "skipped_names": skipped_names,
+            "path": None,
+        }
 
     lines = [
         "# 由 renpy-translate 生成：角色显示名译名",
         f"translate {lang} strings:",
         "",
     ]
-    for src_name in sorted(pairs):
+    for src_name in sorted(writable):
         lines.append(f'    old "{encode_escapes(src_name)}"')
-        lines.append(f'    new "{encode_escapes(pairs[src_name])}"')
+        lines.append(f'    new "{encode_escapes(writable[src_name])}"')
         lines.append("")
     target = tl_dir / NAME_FILE_NAME
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text("\n".join(lines), encoding="utf-8")
     tmp.replace(target)
-    return len(pairs)
+    logger.info(
+        "角色译名已写入 lang=%s written=%d skipped=%d path=%s",
+        lang,
+        len(writable),
+        len(skipped_names),
+        target,
+        extra={
+            "event": "pipeline.apply.names",
+            "detail": {
+                "lang": lang,
+                "written": len(writable),
+                "skipped": len(skipped_names),
+                "skipped_names": skipped_names,
+                "path": str(target),
+            },
+        },
+    )
+    return {
+        "written": len(writable),
+        "skipped": len(skipped_names),
+        "skipped_names": skipped_names,
+        "path": str(target),
+    }
 
 
 def apply_translations(
@@ -99,10 +151,10 @@ def apply_translations(
     - ``source_kinds``：只回填指定来源（``TL`` / ``SOURCE`` / ``DIRECT_RPY``），默认全部
     - ``snapshot``：写前是否快照 ``tl_dir``（默认 true）
     - ``rebuild_hook``：回填后是否重建运行时替换补丁
-    - ``write_names``：是否写角色显示名条目
+    - ``write_names``：是否写角色显示名条目（TL 中已存在的 old 会跳过）
 
     返回：``{snapshot, written_files, written_lines, skipped_items, direct_rpy, names_written,
-    hook, restored, duration_ms}``。
+    names_skipped, hook, restored, duration_ms}``。
     """
     started = time.perf_counter()
     project = ensure_project(game_dir, lang)
@@ -130,6 +182,7 @@ def apply_translations(
         "skipped_items": skipped,
         "direct_rpy": None,
         "names_written": 0,
+        "names_skipped": 0,
         "hook": None,
         "restored": True,
     }
@@ -169,7 +222,9 @@ def apply_translations(
             result["direct_rpy"] = apply_direct_rpy(root, direct_mapping, backup=True)
 
         if write_names and project.tl_dir.is_dir():
-            result["names_written"] = _write_names_file(root, project.tl_dir, lang, db)
+            names_info = _write_names_file(root, project.tl_dir, lang, db)
+            result["names_written"] = int(names_info["written"])
+            result["names_skipped"] = int(names_info["skipped"])
 
         if rebuild_hook:
             from .steps import build_hook_patch

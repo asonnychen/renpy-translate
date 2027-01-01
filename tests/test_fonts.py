@@ -357,6 +357,80 @@ def test_inject_font_pack_conflicts_reject_with_zero_write(tmp_path: Path) -> No
     assert not (game2 / "fonts_backup").exists()
 
 
+def test_inject_font_pack_skips_keys_already_in_tl(tmp_path: Path) -> None:
+    """已有 TL（base_box 之外）定义过的 old 不再写入，避免 Ren'Py 抛 already exists。"""
+    root = _make_pack_project(tmp_path, "tl_dup")
+    tl_dir = root / "game" / "tl" / "chinese"
+    common_tl = (
+        'translate chinese strings:\n\n    old "Self-voicing disabled."\n    new "已关闭朗读"\n'
+    )
+    screens_tl = 'translate chinese strings:\n\n    old "Back"\n    new "返回"\n'
+    (tl_dir / "common.rpy").write_text(common_tl, encoding="utf-8")
+    (tl_dir / "screens.rpy").write_text(screens_tl, encoding="utf-8")
+
+    result = inject_font(root, "chinese")
+    assert result["success"] is True
+
+    base_box = tl_dir / "base_box"
+    common = (base_box / "common_box.rpy").read_text(encoding="utf-8")
+    screens = (base_box / "screens_box.rpy").read_text(encoding="utf-8")
+    assert 'old "Self-voicing disabled."' not in common
+    assert 'old "Back"' not in screens
+    # 未重复的条目照常写入
+    assert 'old "bar"' in common
+    assert 'old "Skip"' in screens
+    assert "Self-voicing disabled." in result["skipped_tl_keys"]
+    assert "Back" in result["skipped_tl_keys"]
+    # 已有 TL 原文不被改动
+    assert (tl_dir / "common.rpy").read_text(encoding="utf-8") == common_tl
+    assert (tl_dir / "screens.rpy").read_text(encoding="utf-8") == screens_tl
+
+
+def test_inject_font_pack_append_skips_keys_already_in_tl(tmp_path: Path) -> None:
+    """已有 base_box 文件走追加分支时，同样跳过 TL 中已定义的 old。"""
+    root = _make_pack_project(tmp_path, "tl_dup_append")
+    tl_dir = root / "game" / "tl" / "chinese"
+    base_box = tl_dir / "base_box"
+    base_box.mkdir(parents=True)
+    (base_box / "screens_box.rpy").write_text(
+        'translate chinese strings:\n    old "Back"\n    new "人工返回"\n', encoding="utf-8"
+    )
+    (tl_dir / "screens.rpy").write_text(
+        'translate chinese strings:\n    old "Skip"\n    new "快进"\n', encoding="utf-8"
+    )
+
+    result = inject_font(root, "chinese")
+    assert result["success"] is True
+    text = (base_box / "screens_box.rpy").read_text(encoding="utf-8")
+    assert 'new "人工返回"' in text  # 人工修改保留
+    assert text.count('old "Back"') == 1
+    assert 'old "Skip"' not in text
+    assert "Skip" in result["skipped_tl_keys"]
+    assert "Skip" not in result["appended_keys"]
+
+
+def test_inject_font_pack_rejects_base_box_duplicating_tl(tmp_path: Path) -> None:
+    """base_box 已有条目与 TL 重复定义（无论译文是否相同）一律拒绝，零修改。"""
+    for index, tl_value in enumerate(("返回上一级", "返回")):
+        root = _make_pack_project(tmp_path, f"dup_existing_{index}")
+        tl_dir = root / "game" / "tl" / "chinese"
+        base_box = tl_dir / "base_box"
+        base_box.mkdir(parents=True)
+        original = 'translate chinese strings:\n    old "Back"\n    new "返回上一级"\n'
+        (base_box / "screens_box.rpy").write_text(original, encoding="utf-8")
+        (tl_dir / "screens.rpy").write_text(
+            f'translate chinese strings:\n    old "Back"\n    new "{tl_value}"\n',
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ToolError, match="冲突"):
+            inject_font(root, "chinese")
+        assert (base_box / "screens_box.rpy").read_text(encoding="utf-8") == original
+        assert not (base_box / "common_box.rpy").exists()
+        assert not (tl_dir / "fonts").exists()
+        assert not (root / "game" / "fonts_backup").exists()
+
+
 def test_inject_font_pack_preserves_user_font_and_cleans_compiled(tmp_path: Path) -> None:
     root = _make_pack_project(tmp_path)
     game = root / "game"

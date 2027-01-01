@@ -18,7 +18,6 @@ import stat
 import tempfile
 import time
 from collections import defaultdict
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +30,8 @@ from .font_refs import (
     normalize_font_ref,
     replace_inline_font_tags,
 )
+from .tl_scan import TlEntry, parse_entries, scan_entries
+from .tl_scan import read_text as _read_text_file
 
 logger = get_logger("renpy.fonts.pack")
 
@@ -40,13 +41,6 @@ BUILTIN_GUI_FONT_NAME = "SourceHanSansLite.ttf"
 MANAGED_BASE_NAMES: tuple[str, ...] = ("common_box.rpy", "screens_box.rpy", "style_box.rpy")
 _REPARSE_POINT = 0x400
 _LANGUAGE_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-_HEADER_PATTERN = re.compile(
-    r"^translate\s+([A-Za-z_][A-Za-z0-9_]*)\s+(strings|[A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:#.*)?$"
-)
-_STRING_PAIR_PATTERN = re.compile(
-    r"""^\s*(old|new)\s+("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')\s*(?:#.*)?$"""
-)
-_NON_LABEL_BLOCKS = frozenset({"python", "style", "default"})
 _TAG_OPEN_PATTERNS: tuple[str, ...] = ('old _p("""', "old _p('''")
 # 仓库根目录：src/renpy_translate/renpy/font_pack.py 向上 3 层
 _RESOURCES_ROOT = Path(__file__).resolve().parents[3] / "resources"
@@ -308,109 +302,13 @@ def _ensure_pack_targets_safe(game: Path, language: str, *, gui_hook: bool) -> P
 # --------------------------------------------------------------------------- TL 条目解析与合并
 
 
-@dataclass(frozen=True)
-class BaseBoxEntry:
-    """base_box 脚本中的一条翻译条目（strings 对或 label 块）。"""
-
-    path: Path
-    language: str
-    kind: str
-    identity: str
-    value: str
-    line_no: int
-    end_line: int
-
-    @property
-    def key(self) -> tuple[str, str, str]:
-        return (self.language, self.kind, self.identity)
-
-    @property
-    def valid(self) -> bool:
-        return bool(self.value.strip()) and self.value != self.identity
-
-
-def _decode_literal(token: str) -> str:
-    """解码 Ren'Py 单/双引号字符串字面量（处理常见转义）。"""
-    raw = token.strip()
-    if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in ("'", '"'):
-        raw = raw[1:-1]
-    out: list[str] = []
-    index = 0
-    mapping = {"n": "\n", "t": "\t", "r": "\r", "\\": "\\", '"': '"', "'": "'"}
-    while index < len(raw):
-        char = raw[index]
-        if char == "\\" and index + 1 < len(raw):
-            nxt = raw[index + 1]
-            out.append(mapping.get(nxt, nxt))
-            index += 2
-            continue
-        out.append(char)
-        index += 1
-    return "".join(out)
+# base_box 条目与通用 TL 条目同构，直接复用 tl_scan 的解析实现
+BaseBoxEntry = TlEntry
 
 
 def parse_base_box_entries(path: Path, text: str) -> list[BaseBoxEntry]:
-    """解析 base_box 文本里的 strings 对与 label 块。"""
-    lines = text.splitlines()
-    entries: list[BaseBoxEntry] = []
-    index = 0
-    while index < len(lines):
-        header = _HEADER_PATTERN.match(lines[index])
-        if not header:
-            index += 1
-            continue
-        language, target = header.group(1), header.group(2)
-        end = index + 1
-        while end < len(lines):
-            raw = lines[end]
-            if raw.strip() and not raw.lstrip().startswith("#") and not raw[0].isspace():
-                break
-            end += 1
-        if target == "strings":
-            pending: tuple[int, str] | None = None
-            for line_index in range(index + 1, end):
-                code = lines[line_index].strip()
-                if not code or code.startswith("#") or code == "pass":
-                    continue
-                match = _STRING_PAIR_PATTERN.match(lines[line_index])
-                if not match:
-                    continue
-                keyword, literal = match.group(1), _decode_literal(match.group(2))
-                if keyword == "old":
-                    pending = (line_index + 1, literal)
-                elif pending is not None:
-                    old_line, old_value = pending
-                    entries.append(
-                        BaseBoxEntry(
-                            path=path,
-                            language=language,
-                            kind="strings",
-                            identity=old_value,
-                            value=literal,
-                            line_no=old_line,
-                            end_line=line_index + 1,
-                        )
-                    )
-                    pending = None
-        elif target not in _NON_LABEL_BLOCKS:
-            body = "\n".join(
-                line.strip()
-                for line in lines[index + 1 : end]
-                if line.strip() and not line.lstrip().startswith("#")
-            )
-            entries.append(
-                BaseBoxEntry(
-                    path=path,
-                    language=language,
-                    kind="label",
-                    identity=target,
-                    value=body,
-                    line_no=index + 1,
-                    end_line=end,
-                )
-            )
-        index = end
-    return entries
+    """解析 base_box 文本里的 strings 对与 label 块（等价于 ``tl_scan.parse_entries``）。"""
+    return parse_entries(path, text)
 
 
 def _render_template(text: str, language: str) -> str:
@@ -422,8 +320,9 @@ def _render_template(text: str, language: str) -> str:
     )
 
 
-def _read_text_file(path: Path) -> str:
-    return path.read_bytes().decode("utf-8-sig", errors="ignore")
+def _collect_tl_entries(tl_dir: Path) -> list[BaseBoxEntry]:
+    """收集 ``tl/<lang>`` 下 base_box 之外的已有翻译条目（以已有 TL 为准，只补缺失）。"""
+    return scan_entries(tl_dir, exclude_dir_names=frozenset({"base_box"}))
 
 
 def _collect_readonly_entries(game: Path) -> list[BaseBoxEntry]:
@@ -543,6 +442,7 @@ def _plan_base_box(
             existing_entries.extend(parse_base_box_entries(rel, text))
 
     readonly_entries = _collect_readonly_entries(tl_dir.parent.parent)
+    tl_entries = _collect_tl_entries(tl_dir)
 
     grouped: dict[tuple[str, str, str], list[tuple[str, BaseBoxEntry, str]]] = defaultdict(list)
     for entry in existing_entries:
@@ -551,25 +451,36 @@ def _plan_base_box(
         )
     for entry in readonly_entries:
         grouped[entry.key].append((f"{entry.path.as_posix()}:{entry.line_no}", entry, "readonly"))
+    for entry in tl_entries:
+        grouped[entry.key].append((f"tl/{entry.path.as_posix()}:{entry.line_no}", entry, "tl"))
+
+    # 已有 TL（tl/<lang> 下 base_box 之外）的条目：模板只补缺失，以已有 TL 为准
+    tl_keys = {entry.key for entry in tl_entries}
 
     conflicts: list[str] = []
     for key, items in grouped.items():
+        detail = ", ".join(label for label, _, _ in items)
+        if len(items) > 1 and any(source == "managed" for _, _, source in items):
+            # base_box 受管条目与其它来源（或彼此）重复定义：Ren'Py 启动会抛 already exists
+            conflicts.append(f"{key[0]}/{key[1]}/{key[2]!r} 重复定义: {detail}")
+            continue
         if key[1] == "label":
-            # 同一 label 出现多次（跨文件、同文件重复或与只读源重名）一律拒绝
-            if len(items) > 1:
-                detail = ", ".join(label for label, _, _ in items)
-                conflicts.append(f"{key[0]}/label/{key[2]!r}: {detail}")
             continue
         values = {entry.value for _, entry, _ in items if entry.valid}
         if len(values) > 1:
-            detail = ", ".join(label for label, _, _ in items)
             conflicts.append(f"{key[0]}/strings/{key[2]!r}: {detail}")
 
-    # 模板中的 label 若与已有/只读源重名也属于冲突
-    existing_label_keys = {key for key in grouped if key[1] == "label"}
+    # 模板中的 label 若与 base_box / 只读源重名属于冲突；与已有 TL 重名则跳过
+    blocking_label_keys = {
+        key
+        for key, items in grouped.items()
+        if key[1] == "label" and any(source != "tl" for _, _, source in items)
+    }
     for rel, entries in template_entries.items():
         for entry in entries:
-            if entry.kind == "label" and entry.key in existing_label_keys:
+            if entry.kind != "label" or entry.key in tl_keys:
+                continue
+            if entry.key in blocking_label_keys:
                 detail = ", ".join(label for label, _, _ in grouped[entry.key])
                 conflicts.append(
                     f"{entry.language}/label/{entry.identity!r}: {rel.as_posix()} vs {detail}"
@@ -582,6 +493,7 @@ def _plan_base_box(
     readonly_keys = {entry.key for entry in readonly_entries}
     changes: dict[Path, bytes | None] = {}
     appended_keys: list[str] = []
+    skipped_tl_keys: list[str] = []
 
     for rel, template_text in templates.items():
         target = tl_dir / rel
@@ -590,12 +502,17 @@ def _plan_base_box(
         if target.exists() and not target.is_file():
             raise FontError(f"{rel.as_posix()} 是目录而不是文件")
         entries = template_entries[rel]
+        skipped_tl_keys.extend(entry.identity for entry in entries if entry.key in tl_keys)
         if rel not in existing_files:
             if not entries:
                 # 纯 python 块模板（style_box）：直接创建
                 changes[target] = template_text.encode("utf-8")
                 continue
-            missing = [entry for entry in entries if entry.key not in readonly_keys]
+            missing = [
+                entry
+                for entry in entries
+                if entry.key not in readonly_keys and entry.key not in tl_keys
+            ]
             if not missing:
                 continue
             if len(missing) == len(entries):
@@ -609,7 +526,9 @@ def _plan_base_box(
             missing = [
                 entry
                 for entry in entries
-                if entry.key not in have_keys and entry.key not in readonly_keys
+                if entry.key not in have_keys
+                and entry.key not in readonly_keys
+                and entry.key not in tl_keys
             ]
             if not missing:
                 continue
@@ -633,6 +552,7 @@ def _plan_base_box(
     plan_info = {
         "templates": sorted(rel.as_posix() for rel in templates),
         "appended_keys": appended_keys,
+        "skipped_tl_keys": skipped_tl_keys,
     }
     return changes, plan_info
 
@@ -1110,6 +1030,7 @@ def inject_font_pack(
                 "font_files": font_targets,
                 "preserved_fonts": preserved_fonts,
                 "appended_keys": plan_info.get("appended_keys", []),
+                "skipped_tl_keys": plan_info.get("skipped_tl_keys", []),
                 "message": message,
                 "duration_ms": duration_ms,
             }
@@ -1157,6 +1078,7 @@ def inject_font_pack(
             "font_files": font_targets,
             "preserved_fonts": preserved_fonts,
             "appended_keys": plan_info.get("appended_keys", []),
+            "skipped_tl_keys": plan_info.get("skipped_tl_keys", []),
             "changed": bool(changes),
             "message": message,
             "duration_ms": duration_ms,
@@ -1181,6 +1103,7 @@ def inject_font_pack(
                     "backup_dir": backup_dir,
                     "files": len(written_paths),
                     "font_files": len(font_targets),
+                    "skipped_tl_keys": len(plan_info.get("skipped_tl_keys", [])),
                     "message": message,
                 },
             },
