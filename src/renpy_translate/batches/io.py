@@ -132,7 +132,8 @@ def write_batch(
     校验规则：item_id 属于批次；dst 非空（skip 时必须给 reason）；保护结构一致；
     显式换行数量一致；命中禁翻表不得偏离原文；active 术语缺失记 ``term_missing`` 警告
     （仍接受译文）。``mode="review"`` 只读校验，不写回条目与批次状态。
-    返回 ``{"accepted","rejected":[{"item_id","reason"}],"batch_status"}``。
+    返回 ``{"accepted","rejected":[{"item_id","reason"}],"warnings":[{"item_id","reason"}],
+    "batch_status"}``：``rejected`` 只含被退回的条目，``warnings`` 是被接受但带警告的条目。
     """
     started = time.perf_counter()
     _check_mode(mode)
@@ -148,13 +149,18 @@ def write_batch(
     hard_rejected = 0
     warnings = 0
     rejected: list[dict[str, Any]] = []
+    warning_items: list[dict[str, Any]] = []
     seen: set[int] = set()
 
-    def reject(item_id: Any, reason: str, *, hard: bool = True) -> None:
+    def reject(item_id: Any, reason: str) -> None:
+        """硬退回：该条不写回，批次最终置为 failed。"""
         nonlocal hard_rejected
-        if hard:
-            hard_rejected += 1
+        hard_rejected += 1
         rejected.append({"item_id": item_id, "reason": reason})
+
+    def warn(item_id: Any, reason: str) -> None:
+        """软警告：条目已被接受，仅提示调用方（例如术语未落地）。"""
+        warning_items.append({"item_id": item_id, "reason": reason})
 
     for raw in translations or ():
         if not isinstance(raw, dict):
@@ -231,7 +237,7 @@ def write_batch(
         # 术语缺失只作为警告，不拒绝译文
         for term_issue in check_terms(db, {**item, "dst": dst}):
             warnings += 1
-            reject(item_id, f"term_missing: {term_issue.get('reason', '')}", hard=False)
+            warn(item_id, f"term_missing: {term_issue.get('reason', '')}")
 
     if mode == "review":
         batch_status = str(batch.get("status") or "planned")
@@ -291,5 +297,6 @@ def write_batch(
     return {
         "accepted": accepted,
         "rejected": rejected,
+        "warnings": warning_items,
         "batch_status": batch_status,
     }

@@ -327,6 +327,7 @@ def _make_entry(
     lit_start: int,
     lit_end: int,
     quote: str,
+    covered: bool = False,
 ) -> dict[str, Any]:
     """构造扫描条目。"""
     return {
@@ -335,7 +336,7 @@ def _make_entry(
         "kind": kind,
         "src": value,
         "skeleton": _make_skeleton(body, lit_start, lit_end, quote),
-        "covered": False,
+        "covered": covered,
     }
 
 
@@ -701,7 +702,8 @@ def scan_source_strings(
       或 ``aggressive``（额外扫描源码字符串字面量）
 
     返回条目：``[{file, line_no, kind, src, skeleton, covered}]``。
-    已被 TL strings 覆盖的原文会被跳过，因此返回条目的 ``covered`` 恒为 ``False``。
+    已被 TL ``strings`` 覆盖的原文同样返回并标记 ``covered=True``；
+    调用方按 ``covered`` 过滤出真正需要补充抽取的条目。
     """
     started = time.perf_counter()
     normalized_mode = str(mode or "").strip().lower()
@@ -755,12 +757,13 @@ def scan_source_strings(
 
         for item in precise_results:
             value = str(item["src"]).strip()
-            if not value or value in seen or value in covered:
+            if not value or value in seen:
                 continue
             if should_skip_text(value):
                 continue
             seen.add(value)
             item["src"] = value
+            item["covered"] = value in covered
             entries.append(item)
 
         if normalized_mode == "aggressive":
@@ -768,7 +771,7 @@ def scan_source_strings(
                 rel_file = path.resolve().relative_to(base).as_posix()
                 for literal in _scan_all_literals(text):
                     value = str(literal["value"]).strip()
-                    if not value or value in seen or value in covered:
+                    if not value or value in seen:
                         continue
                     line_no = int(literal["line_no"])
                     if 1 <= line_no <= len(lines) and _is_dialogue_line(lines[line_no - 1]):
@@ -793,16 +796,19 @@ def scan_source_strings(
                             lit_start=start,
                             lit_end=end,
                             quote=str(literal["quote"]),
+                            covered=value in covered,
                         )
                     )
 
         entries.sort(key=lambda item: (str(item["file"]), int(item["line_no"])))
         duration_ms = round((time.perf_counter() - started) * 1000, 3)
+        covered_entries = sum(1 for entry in entries if entry.get("covered"))
         logger.info(
-            "源码字符串扫描完成 mode=%s files=%d entries=%d 耗时=%.3fms",
+            "源码字符串扫描完成 mode=%s files=%d entries=%d covered=%d 耗时=%.3fms",
             normalized_mode,
             len(files),
             len(entries),
+            covered_entries,
             duration_ms,
             extra={
                 "event": "renpy.source_scan.scan",
@@ -812,6 +818,7 @@ def scan_source_strings(
                     "lang": lang,
                     "files": len(files),
                     "entries": len(entries),
+                    "covered_entries": covered_entries,
                     "covered_strings": len(covered),
                 },
             },

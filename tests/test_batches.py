@@ -225,7 +225,12 @@ def test_write_batch_accepts_and_marks_submitted(tmp_path: Path) -> None:
             {"item_id": i2["id"], "dst": "第一行\\n第二行"},
         ],
     )
-    assert result == {"accepted": 2, "rejected": [], "batch_status": "submitted"}
+    assert result == {
+        "accepted": 2,
+        "rejected": [],
+        "warnings": [],
+        "batch_status": "submitted",
+    }
     assert items_store.get_item(db, i1["id"])["dst"] == "你好，[name]！"
     updated2 = items_store.get_item(db, i2["id"])
     assert updated2["dst"] == "第一行\\n第二行"
@@ -300,7 +305,12 @@ def test_write_batch_skip_with_reason_marks_skipped(tmp_path: Path) -> None:
         key,
         [{"item_id": item["id"], "skip": True, "reason": "纯数字无需翻译"}],
     )
-    assert result == {"accepted": 1, "rejected": [], "batch_status": "submitted"}
+    assert result == {
+        "accepted": 1,
+        "rejected": [],
+        "warnings": [],
+        "batch_status": "submitted",
+    }
     updated = items_store.get_item(db, item["id"])
     assert updated["status"] == "skipped"
     assert updated["skip_reason"] == "纯数字无需翻译"
@@ -358,10 +368,11 @@ def test_write_batch_term_missing_is_warning_but_accepted(tmp_path: Path) -> Non
 
     result = write_batch(db, key, [{"item_id": item["id"], "dst": "她在这里。"}])
     assert result["accepted"] == 1
-    assert len(result["rejected"]) == 1
-    assert result["rejected"][0]["item_id"] == item["id"]
-    assert result["rejected"][0]["reason"].startswith("term_missing")
-    assert "爱丽丝" in result["rejected"][0]["reason"]
+    assert result["rejected"] == [], "软警告不得混进 rejected"
+    assert len(result["warnings"]) == 1
+    assert result["warnings"][0]["item_id"] == item["id"]
+    assert result["warnings"][0]["reason"].startswith("term_missing")
+    assert "爱丽丝" in result["warnings"][0]["reason"]
     assert result["batch_status"] == "submitted"
     updated = items_store.get_item(db, item["id"])
     assert updated["dst"] == "她在这里。"

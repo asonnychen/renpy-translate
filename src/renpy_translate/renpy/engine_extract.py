@@ -52,11 +52,40 @@ _SKIP_DIR_NAMES = {"tl", ".renpy-translate", "backups"}
 # ---------------------------------------------------------------------------
 
 _LABEL_RE = re.compile(r"^\s*label\s+([A-Za-z_][A-Za-z0-9_.]*)\b")
-_SAY_RE = re.compile(
-    r"^(?P<who>[A-Za-z_][A-Za-z0-9_.]*)"
-    r'(?:\s+@?[A-Za-z0-9_]+)*\s+"'
+# 与 renpy.lexer 保持一致的词法：说话人、图像属性、字符串字面量
+_WORD_CHARS = r"0-9a-zA-Z_\u00a0-\ufffd"
+_WHO_RE = re.compile(
+    rf"[A-Za-z_\u00a0-\ufffd][{_WORD_CHARS}]*(?:\.[A-Za-z_\u00a0-\ufffd][{_WORD_CHARS}]*)*"
 )
-_EXPLICIT_ID_RE = re.compile(r"(?:^|\s)id\s+[A-Za-z_][A-Za-z0-9_]*\b")
+_IMAGE_WORD_RE = re.compile(rf"[-{_WORD_CHARS}]+")
+_TRIPLE_LITERAL_RE = re.compile(
+    r'(?P<raw>r?)(?P<lit>"""(?:[^\\"]|\\.|"(?!""))*"""|'
+    r"'''(?:[^\\']|\\.|'(?!''))*'''|"
+    r"```(?:[^\\`]|\\.|`(?!``))*```)"
+)
+_SINGLE_LITERAL_RE = re.compile(
+    r'(?P<raw>r?)(?P<lit>"(?:[^\\"]|\\.)*"|\'(?:[^\'\\]|\\.)*\'|`(?:[^\\`]|\\.)*`)'
+)
+_DEQUOTE_RE = re.compile(r"\\(u([0-9a-fA-F]{1,4})|.)", re.DOTALL)
+
+# 与 renpy.lexer 的 KEYWORDS / IMAGE_KEYWORDS 一致：这些词不能当作 Say 属性
+_SAY_KEYWORDS = {"as", "if", "in", "return", "with", "while"}
+_IMAGE_KEYWORDS = {"behind", "at", "onlayer", "with", "zorder", "transform"}
+_RAW_PREFIXES = {"r", "u", "ur"}
+# renpy.config.monologue_delimiter 的默认值
+_MONOLOGUE_DELIMITER = "\n\n"
+
+# 这些语句开启的块里没有 Say 语句（屏幕、样式、变换、Python、翻译块等）
+_NONSAY_BLOCK_HEADS = {
+    "screen",
+    "style",
+    "transform",
+    "python",
+    "init",
+    "translate",
+    "layeredimage",
+    "image",
+}
 
 _NON_SAY_HEADS = {
     "call",
@@ -113,71 +142,243 @@ def _strip_inline_comment(line: str) -> str:
     return line
 
 
-def _collapse_outer_whitespace(text: str) -> str:
-    """折叠引号外的连续空白为单个空格，引号内原样保留。"""
-    output: list[str] = []
+def _dequote(match: re.Match[str]) -> str:
+    """与 renpy.lexer 的 dequote 一致；``\\u`` 缺少十六进制位时无法表达。"""
+    char = match.group(1)
+    if char == "{":
+        return "{{"
+    if char == "[":
+        return "[["
+    if char == "%":
+        return "%%"
+    if char == "n":
+        return "\n"
+    if char[0] == "u":
+        digits = match.group(2)
+        if digits:
+            return chr(int(digits, 16))
+        raise _SkeletonParseError("不支持的 \\u 转义，需要 Ren'Py 引擎生成")
+    return char
+
+
+def _encode_say_string(text: str) -> str:
+    """与 renpy.translation.encode_say_string 一致，生成官方规范化的台词字符串。"""
+    encoded = text.replace("\\", "\\\\").replace("\n", "\\n").replace('"', '\\"')
+    encoded = re.sub(r"(?<= ) ", "\\ ", encoded)
+    return '"' + encoded + '"'
+
+
+def _decode_literal(literal: str, raw: bool) -> str:
+    """把源码字面量解码成 Ren'Py 解析后的台词文本。
+
+    规则与 renpy.lexer 的 ``string`` / ``triple_string`` 一致：先折叠连续空白，再展开转义。
+    """
+    if literal[:3] in ('"""', "'''", "```"):
+        inner = literal[3:-3]
+        if raw:
+            return inner
+        collapsed = re.sub(r" *\n *", "\n", inner)
+        parts: list[str] = []
+        for part in collapsed.split(_MONOLOGUE_DELIMITER):
+            stripped = part.strip()
+            if not stripped:
+                continue
+            parts.append(_DEQUOTE_RE.sub(_dequote, re.sub(r"[ \n]+", " ", stripped)))
+        if len(parts) != 1 or parts[0] == "{clear}":
+            raise _SkeletonParseError("多段独白或 {clear} 段落不支持自建骨架")
+        return parts[0]
+
+    inner = literal[1:-1]
+    if raw:
+        return inner
+    return _DEQUOTE_RE.sub(_dequote, re.sub(r"[ \n]+", " ", inner))
+
+
+def _match_literal(text: str, pos: int) -> tuple[str, bool, int] | None:
+    """在 ``pos`` 处匹配字符串字面量，返回 ``(字面量, 是否 raw, 结束位置)``。
+
+    引号未闭合（多行字符串）时抛 :class:`_SkeletonParseError`；该位置不是字面量返回 ``None``。
+    """
+    for pattern in (_TRIPLE_LITERAL_RE, _SINGLE_LITERAL_RE):
+        match = pattern.match(text, pos)
+        if match is not None:
+            return match.group("lit"), bool(match.group("raw")), match.end()
+    rest = text[pos:]
+    if rest[:1] == "r" and rest[1:2] in ('"', "'", "`"):
+        rest = rest[1:]
+    if rest[:3] in ('"""', "'''", "```") or rest[:1] in ('"', "'", "`"):
+        raise _SkeletonParseError("多行或未闭合的对话不支持自建骨架")
+    return None
+
+
+def _match_literal_after_space(text: str, pos: int) -> tuple[str, bool, int] | None:
+    """跳过空白后匹配字符串字面量。"""
+    cursor = pos
+    while cursor < len(text) and text[cursor] in " \t":
+        cursor += 1
+    return _match_literal(text, cursor)
+
+
+def _scan_attributes(text: str, pos: int) -> tuple[int, list[str]]:
+    """扫描 Say 属性（含 ``-`` 前缀），返回 ``(结束位置, 属性列表)``。"""
+    attributes: list[str] = []
+    cursor = pos
+    while True:
+        index = cursor
+        while index < len(text) and text[index] in " \t":
+            index += 1
+        prefix = ""
+        if index < len(text) and text[index] == "-":
+            prefix = "-"
+            index += 1
+        match = _IMAGE_WORD_RE.match(text, index)
+        if match is None:
+            return cursor, attributes
+        token = match.group(0)
+        following = text[match.end() : match.end() + 1]
+        if token in _RAW_PREFIXES and following in ('"', "'", "`"):
+            return cursor, attributes
+        if token in _SAY_KEYWORDS or token in _IMAGE_KEYWORDS:
+            return cursor, attributes
+        attributes.append(prefix + token)
+        cursor = match.end()
+
+
+def _match_paren(text: str) -> int | None:
+    """返回 ``text`` 起始括号对应的闭合位置；未闭合返回 ``None``。"""
+    depth = 0
     quote: str | None = None
     escaped = False
-    pending_space = False
-    for char in text.strip():
+    for index, char in enumerate(text):
         if escaped:
-            output.append(char)
             escaped = False
             continue
         if quote is not None:
-            output.append(char)
             if char == "\\":
                 escaped = True
             elif char == quote:
                 quote = None
             continue
         if char in ('"', "'"):
-            if pending_space and output:
-                output.append(" ")
-            pending_space = False
             quote = char
-            output.append(char)
-        elif char.isspace():
-            pending_space = True
-        else:
-            if pending_space and output:
-                output.append(" ")
-            pending_space = False
-            output.append(char)
-    return "".join(output)
-
-
-def _closing_double_quote(code: str, opening_index: int) -> int | None:
-    """查找从 ``opening_index`` 开始的未转义双引号结束位置。"""
-    escaped = False
-    for index in range(opening_index + 1, len(code)):
-        char = code[index]
-        if escaped:
-            escaped = False
-        elif char == "\\":
-            escaped = True
-        elif char == '"':
-            return index
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index
     return None
 
 
-def _parse_say_code(line: str) -> str | None:
-    """解析单行 Say 语句，返回规范化代码；非 Say 语句返回 None。
+def _is_keyword(text: str, keyword: str) -> bool:
+    """判断 ``text`` 是否以 ``keyword`` 开头且后面不是标识符字符。"""
+    if not text.startswith(keyword):
+        return False
+    following = text[len(keyword) : len(keyword) + 1]
+    return following == "" or not (following.isalnum() or following == "_")
 
-    多行对话（引号未闭合）与显式 ``id`` 子句抛 :class:`_SkeletonParseError`。
+
+def _parse_tail(tail: str) -> str:
+    """解析并规范化 Say 尾部子句：``nointeract`` / 参数 / ``with``。
+
+    显式 ``id`` 子句与无法识别的子句抛 :class:`_SkeletonParseError`。
     """
-    code = _collapse_outer_whitespace(_strip_inline_comment(line))
-    match = _SAY_RE.match(code)
-    if match is None or match.group("who") in _NON_SAY_HEADS:
+    text = tail.strip()
+    nointeract = False
+    arguments: str | None = None
+    with_expr: str | None = None
+
+    while text:
+        if _is_keyword(text, "nointeract"):
+            nointeract = True
+            text = text[len("nointeract") :].strip()
+            continue
+        if _is_keyword(text, "with"):
+            if with_expr is not None:
+                raise _SkeletonParseError("say 语句只能有一个 with 子句")
+            rest = text[len("with") :].strip()
+            token = re.match(r"\S+", rest)
+            if token is None:
+                raise _SkeletonParseError("with 子句缺少表达式")
+            with_expr = token.group(0)
+            text = rest[token.end() :].strip()
+            continue
+        if _is_keyword(text, "id"):
+            raise _SkeletonParseError("带有显式 id 子句，需要 Ren'Py 引擎生成")
+        if text.startswith("("):
+            end = _match_paren(text)
+            if end is None:
+                raise _SkeletonParseError("参数子句括号未闭合，需要 Ren'Py 引擎生成")
+            if arguments is not None:
+                raise _SkeletonParseError("say 语句只能有一组参数")
+            arguments = text[: end + 1]
+            text = text[end + 1 :].strip()
+            continue
+        raise _SkeletonParseError(f"无法识别的 Say 尾部子句: {text[:40]}")
+
+    parts: list[str] = []
+    if nointeract:
+        parts.append("nointeract")
+    if arguments is not None:
+        parts.append(arguments)
+    if with_expr is not None:
+        parts.append(f"with {with_expr}")
+    return " ".join(parts)
+
+
+def _parse_say_code(line: str) -> str | None:
+    """解析单行 Say 语句，返回与官方抽取一致的规范化代码；非 Say 语句返回 ``None``。
+
+    支持有说话人与旁白（无说话人）两种形式，以及单引号、三引号等非常规引用。
+    多行未闭合、显式 ``id`` 子句、无法识别的尾部子句抛 :class:`_SkeletonParseError`。
+    """
+    text = line.lstrip()
+    if not text or text.startswith("#"):
         return None
-    opening_index = match.end() - 1
-    closing_index = _closing_double_quote(code, opening_index)
-    if closing_index is None:
-        raise _SkeletonParseError("多行或未闭合的对话不支持自建骨架")
-    tail = code[closing_index + 1 :].strip()
-    if _EXPLICIT_ID_RE.search(tail):
-        raise _SkeletonParseError("带有显式 id 子句，需要 Ren'Py 引擎生成")
-    return code
+
+    who: str | None = None
+    attributes: list[str] = []
+    temporary: list[str] = []
+
+    who_match = _WHO_RE.match(text)
+    head = who_match.group(0) if who_match is not None else None
+    raw_literal = (
+        head is not None
+        and head in _RAW_PREFIXES
+        and text[who_match.end() : who_match.end() + 1] in ('"', "'", "`")
+    )
+
+    if head is not None and not raw_literal and head not in _NON_SAY_HEADS:
+        cursor, attributes = _scan_attributes(text, who_match.end())
+        probe = cursor
+        while probe < len(text) and text[probe] in " \t":
+            probe += 1
+        if text[probe : probe + 1] == "@":
+            cursor, temporary = _scan_attributes(text, probe + 1)
+        literal = _match_literal_after_space(text, cursor)
+        if literal is None:
+            return None
+        who = head
+    else:
+        literal = _match_literal_after_space(text, 0)
+        if literal is None:
+            return None
+
+    literal_text, raw, end = literal
+    what = _decode_literal(literal_text, raw)
+    tail = _parse_tail(_strip_inline_comment(text[end:]))
+
+    parts: list[str] = []
+    if who is not None:
+        parts.append(who)
+        parts.extend(attributes)
+        if temporary:
+            parts.append("@")
+            parts.extend(temporary)
+    parts.append(_encode_say_string(what))
+    if tail:
+        parts.append(tail)
+    return " ".join(parts)
 
 
 def _statement_digest(code: str) -> str:
@@ -616,6 +817,23 @@ def _render_block(lang: str, identifier: str, rel: str, line_no: int, code: str)
     )
 
 
+def _block_kind(code_line: str) -> str | None:
+    """判断该行是否开启一个块，返回块类型；不是块起始行返回 ``None``。
+
+    块类型：``script``（label / if / while 等，块内可能有 Say 语句）、``menu``（选项行）、
+    ``nonsay``（屏幕、样式、变换、Python、翻译块等，块内没有 Say 语句）。
+    """
+    stripped = code_line.strip()
+    if not stripped.endswith(":"):
+        return None
+    head = stripped.split(None, 1)[0].rstrip(":")
+    if head == "menu":
+        return "menu"
+    if head in _NONSAY_BLOCK_HEADS:
+        return "nonsay"
+    return "script"
+
+
 def _collect_blocks(
     source: Path,
     game: Path,
@@ -646,11 +864,32 @@ def _collect_blocks(
     reserved: set[str] = set()
     blocks: list[str] = []
     skipped_lines = 0
+    # 块上下文栈：(缩进宽度, 块类型)，用于区分 Say 语句与菜单选项、屏幕文本等
+    stack: list[tuple[int, str]] = []
 
     for line_no, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(line) - len(line.lstrip())
+        while stack and indent <= stack[-1][0]:
+            stack.pop()
+
         label_match = _LABEL_RE.match(line)
         if label_match is not None:
             current_label = label_match.group(1)
+
+        opener = _block_kind(_strip_inline_comment(line))
+        if opener is not None:
+            # 块起始行本身不是 Say 语句；menu 选项行同理
+            stack.append((indent, opener))
+            continue
+
+        context_kind = stack[-1][1] if stack else "script"
+        if context_kind in {"menu", "nonsay"}:
+            # menu 的直接子行只能是选项；屏幕、样式、Python 等块里没有 Say 语句
+            continue
+
         try:
             code = _parse_say_code(line)
         except _SkeletonParseError as exc:
@@ -670,27 +909,6 @@ def _collect_blocks(
             )
             continue
         if code is None:
-            stripped = line.strip()
-            # 无说话人的双引号对话（或菜单选项除外）无法生成标准标识符，记警告
-            if (
-                current_label is not None
-                and stripped.startswith('"')
-                and not stripped.endswith(":")
-            ):
-                reason = "不支持无说话人或非常规引用的 Say 语句"
-                warnings.append(f"{rel}:{line_no}: {reason}，已跳过")
-                skipped_lines += 1
-                logger.warning(
-                    "自建骨架跳过 Say 语句 path=%s line=%d: %s",
-                    rel,
-                    line_no,
-                    reason,
-                    extra={
-                        "event": "renpy.engine.skeleton.skip",
-                        "trace_id": trace_id,
-                        "detail": {"file": rel, "line": line_no, "reason": reason},
-                    },
-                )
             continue
         if current_label is None:
             reason = "Say 语句不在 label 内"
@@ -725,7 +943,10 @@ def build_tl_skeleton(
     - 扫描 ``game/**/*.rpy``（跳过 ``tl/``、``.renpy-translate/``、``backups/``、隐藏目录）
     - 对每个 label 内的单行 Say 语句生成 ``translate <lang> <label>_<digest>:`` 块，
       块内为来源路径、原文两行注释与初始译文行（与原文相同）
-    - 多行对话、显式 ``id`` 子句、无法解析的语句跳过并记入 ``warnings``
+    - 支持有说话人与旁白（无说话人）两种形式，以及单引号、三引号等非常规引用；
+      规范化代码与摘要算法对齐 Ren'Py 官方抽取（``Say.get_code()`` + ``md5(code + CRLF)[:8]``）
+    - 多行未闭合对话、显式 ``id`` 子句、无法识别的尾部子句跳过并记入 ``warnings``；
+      菜单选项与屏幕、样式、Python 等块内的文本不是 Say 语句，直接忽略
     - 目标文件已存在且 ``overwrite=False`` 时跳过并计入 ``skipped``
     - 返回 ``{"lang","tl_dir","generated_files","blocks","skipped","warnings",
       "method":"skeleton","duration_ms"}``

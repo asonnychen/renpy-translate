@@ -67,6 +67,11 @@
 5. 命中禁翻表且未 `skip` 的条目，译文不得偏离原文
 6. `active` 术语的 `dst` 未出现：记 `term_missing` 警告，译文仍接受
 
+返回 `{accepted, rejected: [{item_id, reason}], warnings: [{item_id, reason}], batch_status}`：
+
+- `rejected`：真正被退回的条目，必须按 `reason` 修正后重提。
+- `warnings`：已接受、只是带警告的条目（如 `term_missing`），**不要重提**。
+
 `mode="review"` 只校验不写回，用于审校阶段。
 
 ## 4 收尾

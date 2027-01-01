@@ -89,6 +89,8 @@ def register(mcp: MCPServer) -> None:
           或 ``aggressive``（额外扫描字符串字面量）
 
         返回：``{entries: [{file, line_no, kind, src, skeleton, covered}], count, uncovered}``。
+        ``entries`` 含已被 TL ``strings`` 覆盖的条目（``covered=true``），
+        ``uncovered`` 是未覆盖数量。
         """
         from ...renpy.source_scan import scan_source_strings as _scan
         from ...store.project import ensure_project

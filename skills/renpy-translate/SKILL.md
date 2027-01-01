@@ -49,7 +49,7 @@ description: 用 renpy-translate MCP 服务器把 Ren'Py 游戏翻译成目标�
    - 调用 `read_batch`（`batch_key`、`mode=translate`）取条目与上下文
    - 逐条翻译，遵守 `context` 里的角色卡、术语、禁翻表与 `instructions`
    - 调用 `write_batch` 提交，`agent` / `model` / `thinking` 填实际使用的值
-   - 被退回的条目按 `rejected.reason` 修正后重提
+   - 被退回的条目按 `rejected.reason` 修正后重提；`warnings` 里的条目已被接受，不要重提
 4. 全部批次 `submitted` 后跑 `review_checks`，再 `apply_translations`。
 
 批次协议细节见 `references/batch-protocol.md`。

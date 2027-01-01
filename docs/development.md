@@ -281,10 +281,13 @@ def decompile_rpyc(game_dir: Path | str, *, overwrite: bool = False, use_unren: 
 def detect_renpy_sdk(sdk_path: str | None = None) -> Path | None
 def run_engine_extract(game_dir, lang, *, sdk_path=None, timeout=900) -> dict   # 无 SDK 抛 RENPY_SDK_NOT_FOUND
 def build_tl_skeleton(game_dir, lang, *, overwrite: bool = False) -> dict      # 自建骨架降级
+# 支持有说话人与旁白两种 Say 形式及单/三引号；规范化代码与摘要对齐官方抽取
+# 多行未闭合、显式 id、无法识别的尾部子句记 warnings；菜单选项与屏幕/样式/Python 块内文本不算 Say
 
 # renpy/source_scan.py
 def scan_source_strings(game_dir, tl_dir, lang, *, mode: str = "precise") -> list[dict]
 # mode: precise（text/textbutton/label/renpy.input/renpy.notify/菜单选项）| aggressive（额外扫字符串字面量）
+# 返回条目含已被 TL strings 覆盖的原文（covered=True），调用方按 covered 过滤
 def write_supplement_tl(game_dir, tl_dir, lang, entries: Sequence[dict], *, overwrite=False) -> dict
 
 # renpy/direct_rpy.py
@@ -319,7 +322,7 @@ def recommend_mode(inspection: dict) -> dict       # {"recommended","reasons","a
   "game_dir": "...", "game_dir_exists": true, "lang": "schinese",
   "rpa_files": ["game/archive.rpa"], "rpyc_files": 12, "rpy_files": 30,
   "rpyc_without_rpy": 12, "tl_dir_exists": false, "tl_files": 0, "tl_blocks": 0,
-  "source_say_lines": 420, "source_ui_strings": 85, "uncovered_strings": 85,
+  "source_say_lines": 420, "source_ui_strings": 85, "uncovered_strings": 12,
   "renpy_sdk": null, "unren_scripts": [], "engine_version": null
 }
 ```
@@ -412,7 +415,7 @@ def read_batch(db, batch_key: str, *, mode: str = "translate") -> dict
 # {"batch_key","mode","items":[{item_id,file,line_no,role,speaker,src,name_src,status,ai_judge,skip_reason}],
 #  "context":{...},"instructions":"..."}
 def write_batch(db, batch_key: str, translations: Sequence[dict], *, mode: str = "translate") -> dict
-# {"accepted","rejected":[{"item_id","reason"}],"batch_status"}
+# {"accepted","rejected":[{"item_id","reason"}],"warnings":[{"item_id","reason"}],"batch_status"}
 ```
 
 `write_batch` 校验规则（任一不通过即退回该条，`status` 保持 `pending`，并记 `TRANSLATION_REJECTED`）：
@@ -422,7 +425,9 @@ def write_batch(db, batch_key: str, translations: Sequence[dict], *, mode: str =
 3. 保护结构集合与顺序与 `src` 一致（`[var]`、`{tag}`、`%` 格式符）
 4. 显式换行行数与 `src` 一致
 5. 命中禁翻表且未标记 `skip` 的条目，译文不得偏离原文
-6. `active` 术语的 `dst` 必须出现在译文中（缺失记 `term_missing`，可配置为警告）
+6. `active` 术语的 `dst` 必须出现在译文中（缺失记 `term_missing`，只进 `warnings`，条目仍被接受）
+
+`rejected` 只含被退回的条目（需修正后重提）；`warnings` 是已接受但带警告的条目，无需重提。
 
 ### 5.6 `pipeline/`
 

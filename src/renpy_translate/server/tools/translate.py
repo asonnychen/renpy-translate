@@ -76,7 +76,9 @@ def register(mcp: MCPServer) -> None:
         术语落地（缺失只记警告）。``skip=true`` 必须给 ``reason``，条目会标记为不翻译。
 
         参数 ``agent`` / ``model`` / ``thinking`` 用于登记是哪个子 agent、哪个模型与思考等级。
-        返回：``{accepted, rejected: [{item_id, reason}], batch_status}``。
+        返回：``{accepted, rejected: [{item_id, reason}], warnings: [{item_id, reason}],
+        batch_status}``。``rejected`` 是被退回的条目，需要按 ``reason`` 修正后重提；
+        ``warnings`` 是已接受但带警告的条目（如 ``term_missing``），无需重提。
         """
         from ...batches.io import write_batch as _write
         from ...store import batches as batches_store

@@ -60,7 +60,7 @@ def test_scan_precise_collects_ui_kinds_and_skips_noise(tmp_path: Path) -> None:
     entries = scan_source_strings(root, tl_dir, "schinese", mode="precise")
     by_src = {entry["src"]: entry for entry in entries}
 
-    assert "Start Adventure" not in by_src, "已由 TL strings 覆盖的原文应被跳过"
+    assert by_src["Start Adventure"]["covered"] is True, "已由 TL strings 覆盖的原文应标记 covered"
     assert "Hello there" not in by_src, "仅作为对话出现的文本应被跳过"
     assert "icon.png" not in by_src
     assert "[player_name]" not in by_src
@@ -77,8 +77,10 @@ def test_scan_precise_collects_ui_kinds_and_skips_noise(tmp_path: Path) -> None:
         assert set(entry) == {"file", "line_no", "kind", "src", "skeleton", "covered"}
         assert entry["file"] == "game/" + entry["file"].removeprefix("game/")
         assert entry["line_no"] >= 1
-        assert entry["covered"] is False
+        assert isinstance(entry["covered"], bool)
         assert set(entry["skeleton"]) >= {"indent", "quote", "prefix", "suffix"}
+
+    assert {entry["src"] for entry in entries if entry["covered"]} == {"Start Adventure"}
 
     assert by_src["Load Save"]["file"] == "game/screens.rpy"
     assert by_src["Load Save"]["line_no"] == 3
@@ -102,7 +104,8 @@ def test_scan_aggressive_adds_literals_but_still_skips_dialogue_and_ids(
     assert literal["kind"] == "literal"
     assert literal["file"] == "game/script.rpy"
 
-    assert "Start Adventure" not in aggressive_srcs
+    covered_aggressive = {entry["src"] for entry in aggressive if entry["covered"]}
+    assert covered_aggressive == {"Start Adventure"}
     assert "Hello there" not in aggressive_srcs
     assert "icon.png" not in aggressive_srcs
     assert "some_identifier" not in aggressive_srcs
@@ -122,6 +125,7 @@ def test_write_supplement_creates_marked_tl_without_touching_source(
 ) -> None:
     root, game, tl_dir = _make_project(tmp_path)
     entries = scan_source_strings(root, tl_dir, "schinese", mode="precise")
+    uncovered = [entry for entry in entries if not entry["covered"]]
     before_sources = {
         path.name: path.read_bytes() for path in (game / "screens.rpy", game / "script.rpy")
     }
@@ -143,8 +147,8 @@ def test_write_supplement_creates_marked_tl_without_touching_source(
         "game/tl/schinese/screens.rpy",
         "game/tl/schinese/script.rpy",
     ]
-    assert result["blocks"] == len(entries)
-    assert result["skipped"] == 0
+    assert result["blocks"] == len(uncovered)
+    assert result["skipped"] == len(entries) - len(uncovered)
     assert isinstance(result["duration_ms"], float)
 
     for name, content in before_sources.items():
@@ -168,9 +172,10 @@ def test_write_supplement_overwrite_keeps_unmarked_existing_translation(
         encoding="utf-8",
     )
     entries = scan_source_strings(root, tl_dir, "schinese", mode="precise")
+    uncovered = [entry for entry in entries if not entry["covered"]]
     result = write_supplement_tl(root, tl_dir, "schinese", entries, overwrite=True)
     text = existing.read_text(encoding="utf-8")
-    assert result["blocks"] == len(entries)
+    assert result["blocks"] == len(uncovered)
     assert 'old "Keep"' in text, "普通 TL 文件应追加而非覆盖既有译文"
     assert f"# {REPLACE_ONLY_MARKER}" in text
     assert 'old "Load Save"' in text
