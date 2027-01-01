@@ -60,6 +60,7 @@ src/renpy_translate/
   pipeline/      一键流水线
   server/        MCP 工具注册
 skills/renpy-translate/   agent 技能（SKILL.md 与参考文档）
+skills/help-renpy-translate/   技能路由器（按当前情况指路）
 tests/           单元 / 集成 / 端到端测试
 docs/            开发文档与 ADR
 ```

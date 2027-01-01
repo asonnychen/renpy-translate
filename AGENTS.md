@@ -29,6 +29,7 @@ src/renpy_translate/
   pipeline/      一键流水线
   server/        MCP 工具注册（tools/ 下每个模块暴露 register(mcp)）
 skills/renpy-translate/   agent 技能（SKILL.md + references/）
+skills/help-renpy-translate/   技能路由器：按用户情况指路（仅 SKILL.md）
 resources/      内置字体包与模板
 tests/          单元 / 集成 / 端到端
 docs/           开发文档与 ADR
