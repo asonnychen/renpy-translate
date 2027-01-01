@@ -492,7 +492,7 @@ def run_pipeline(game_dir, lang="schinese", *, stages=None, mode="auto", stop_af
 - 业务模块用 `get_logger("模块.子模块")`，通过 `extra={"event":..., "detail":{...}, "duration_ms":...}` 写结构化字段
 - 外部调用（Ren'Py 引擎、子进程）用 `log_job` 或 `write_log("job_logs", ...)` 记录状态与耗时
 - 子 agent 的模型调用由宿主执行，宿主可用 `log_llm_call` 登记（工具 `record_llm_call` 暴露）
-- 保留天数：`config.json` 的 `logging.retention_days`，四张表各一项，默认 30 天，范围 1–365
+- 保留天数：`config.json` 的 `logging.retention_days`，四张表各一项，默认 7 天，范围 1–365
 - 清理：启动一次 + 每 6 小时一次；单表单次最多删 5000 行；结果写 `system_logs`
 
 ---

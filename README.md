@@ -21,7 +21,7 @@ Ren'Py 游戏翻译 MCP 服务器：把「解包 → 反编译 → 抽取 → �
 | 字体 | `inject_font` / `font_scan` / `font_replace` | 内置字体包或指定字体文件 |
 | 语言 | `ensure_language_entry` / `set_default_language` | 语言选择入口与启动默认语言 |
 | 流水线 | `run_pipeline` / `job_status` / `job_list` / `job_cancel` | 一键串起各阶段，长任务可轮询与取消 |
-| 日志 | `read_logs` / `log_retention_get` / `log_retention_set` / `cleanup_logs` | 四张日志表，保留天数可配（默认 30 天） |
+| 日志 | `read_logs` / `log_retention_get` / `log_retention_set` / `cleanup_logs` | 四张日志表，保留天数可配（默认 7 天） |
 
 ## 安装与运行
 

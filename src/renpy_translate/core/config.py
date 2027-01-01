@@ -17,7 +17,7 @@ from . import paths
 
 RETENTION_MIN_DAYS = 1
 RETENTION_MAX_DAYS = 365
-RETENTION_DEFAULT_DAYS = 30
+RETENTION_DEFAULT_DAYS = 7
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "logging": {
@@ -65,7 +65,7 @@ def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any
 
 
 def clamp_retention(value: Any) -> int:
-    """把保留天数夹到 1–365，非法值回落到默认 30。"""
+    """把保留天数夹到 1–365，非法值回落到默认 7。"""
     try:
         days = int(value)
     except (TypeError, ValueError):

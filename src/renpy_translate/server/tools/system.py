@@ -110,7 +110,7 @@ def register(mcp: MCPServer) -> None:
 
         参数：
         - ``table``：``tool_logs`` / ``llm_logs`` / ``job_logs`` / ``system_logs``
-        - ``days``：1–365，默认 30
+        - ``days``：1–365，默认 7
 
         返回：``{table, retention_days, config_path}``。设置后下一次清理生效，
         可立即调用 ``cleanup_logs``。

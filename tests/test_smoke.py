@@ -34,11 +34,12 @@ async def test_tool_call_is_logged() -> None:
 
 async def test_log_retention_roundtrip() -> None:
     before = await call("log_retention_get")
-    assert before["retention_days"]["tool_logs"] == 30
-    after = await call("log_retention_set", {"table": "tool_logs", "days": 7})
-    assert after["retention_days"] == 7
+    assert before["retention_days"]["tool_logs"] == 7
+    assert before["range"]["default"] == 7
+    after = await call("log_retention_set", {"table": "tool_logs", "days": 14})
+    assert after["retention_days"] == 14
     again = await call("log_retention_get")
-    assert again["retention_days"]["tool_logs"] == 7
+    assert again["retention_days"]["tool_logs"] == 14
 
 
 async def test_read_logs_rejects_unknown_table() -> None:
@@ -49,7 +50,7 @@ async def test_read_logs_rejects_unknown_table() -> None:
 
 async def test_cleanup_logs_runs() -> None:
     data = await call("cleanup_logs")
-    assert data["tables"]["system_logs"]["retention_days"] == 30
+    assert data["tables"]["system_logs"]["retention_days"] == 7
 
 
 async def test_unknown_tool_reports_error() -> None:
